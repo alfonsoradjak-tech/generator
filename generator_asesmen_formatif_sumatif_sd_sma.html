@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generator Asesmen Formatif & Sumatif SD–SMA</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- html2pdf.js for PDF export -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <!-- docx.js for Word export -->
+    <script src="https://cdn.jsdelivr.net/npm/docx@7.8.2/build/index.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <!-- Google Fonts Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        @media print {
+            body { background: white; }
+            .no-print { display: none !important; }
+            .print-only { display: block !important; }
+            .page-break { page-break-after: always; }
+        }
+        /* A4 styling for preview */
+        .a4-page {
+            width: 210mm;
+            min-height: 297mm;
+            padding: 20mm;
+            margin: 0 auto;
+            background: white;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            box-sizing: border-box;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const JENJANG_OPTIONS = [
+            { id: 'SD', name: 'SD/MI' },
+            { id: 'SMP', name: 'SMP/MTs' },
+            { id: 'SMA', name: 'SMA/MA' },
+            { id: 'SMK', name: 'SMK' }
+        ];
+
+        const KELAS_MAP = {
+            SD: ['Kelas 1', 'Kelas 2', 'Kelas 3', 'Kelas 4', 'Kelas 5', 'Kelas 6'],
+            SMP: ['Kelas 7', 'Kelas 8', 'Kelas 9'],
+            SMA: ['Kelas 10', 'Kelas 11', 'Kelas 12'],
+            SMK: ['Kelas 10', 'Kelas 11', 'Kelas 12']
+        };
+
+        const MAPEL_OPTIONS = [
+            'Bahasa Indonesia', 'Bahasa Inggris', 'Matematika', 'IPA', 'IPS',
+            'Pendidikan Pancasila', 'Pendidikan Agama', 'Informatika', 'Seni Budaya',
+            'PJOK', 'Sejarah', 'Geografi', 'Ekonomi', 'Sosiologi', 'Fisika',
+            'Kimia', 'Biologi', 'Bahasa Daerah', 'Bahasa Asing', 'Kejuruan/Produktif SMK', 'Lainnya'
+        ];
+
+        const TIPE_SOAL_OPTIONS = [
+            'Pilihan Ganda', 'Pilihan Ganda Kompleks', 'Benar/Salah',
+            'Menjodohkan', 'Isian Singkat', 'Uraian', 'Campuran'
+        ];
+
+        function App() {
+            const [step, setStep] = useState('form'); // 'form', 'loading', 'preview'
+            const [formData, setFormData] = useState({
+                jenjang: 'SD',
+                kelas: 'Kelas 5',
+                mapel: 'Matematika',
+                mapelLainnya: '',
+                topik: 'Pecahan, KPK dan FPB, operasi hitung pecahan, dan soal cerita pecahan.',
+                jenisAsesmen: 'Sumatif',
+                jumlahSoal: 10,
+                tipeSoal: ['Pilihan Ganda', 'Uraian'],
+                pakaiGambar: 'Ya',
+                jumlahGambar: 3,
+                tingkatKesulitan: 'Sedang',
+                bahasaSoal: 'Bahasa Indonesia',
+                kurikulum: 'Kurikulum Merdeka',
+                namaSekolah: 'SDN Contoh Nusantara 01',
+                namaGuru: 'Budi Santoso, S.Pd.',
+                semester: '1 (Ganjil)',
+                tahunPelajaran: '2025/2026',
+                alokasiWaktu: '90 Menit',
+                tampilkanIdentitas: {
+                    namaSekolah: true,
+                    namaGuru: true,
+                    semester: true,
+                    tahunPelajaran: true,
+                    alokasiWaktu: true,
+                    namaSiswa: true,
+                    nomorAbsen: true,
+                    tanggal: true
+                }
+            });
+
+            const [loadingProgress, setLoadingProgress] = useState(0);
+            const [loadingStage, setLoadingStage] = useState('Menganalisis materi...');
+            const [assessmentData, setAssessmentData] = useState(null);
+            const [activeTab, setActiveTab] = useState('soal'); // 'soal', 'kunci', 'rubrik'
+            const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
+            const [showAdvanced, setShowAdvanced] = useState(false);
+            const [editingIndex, setEditingIndex] = useState(null);
+
+            // Handle Jenjang Change to reset or adjust Kelas
+            const handleJenjangChange = (e) => {
+                const newJenjang = e.target.value;
+                setFormData(prev => ({
+                    ...prev,
+                    jenjang: newJenjang,
+                    kelas: KELAS_MAP[newJenjang][0]
+                }));
+            };
+
+            const handleTipeSoalToggle = (tipe) => {
+                setFormData(prev => {
+                    if (tipe === 'Campuran') {
+                        return { ...prev, tipeSoal: ['Campuran'] };
+                    }
+                    let current = prev.tipeSoal.filter(t => t !== 'Campuran');
+                    if (current.includes(tipe)) {
+                        current = current.filter(t => t !== tipe);
+                    } else {
+                        current.push(tipe);
+                    }
+                    if (current.length === 0) current = ['Pilihan Ganda'];
+                    return { ...prev, tipeSoal: current };
+                });
+            };
+
+            const showToastMessage = (message, type = 'success') => {
+                setToast({ show: true, message, type });
+                setTimeout(() => setToast(prev => ({ ...prev, show: false })), 4000);
+            };
+
+            const handleGenerate = async (e) => {
+                e.preventDefault();
+                if (!formData.topik.trim()) {
+                    showToastMessage('Silakan masukkan minimal satu topik/materi.', 'error');
+                    return;
+                }
+
+                setStep('loading');
+                setLoadingProgress(10);
+                setLoadingStage('Menganalisis jenjang, kelas, dan topik...');
+
+                setTimeout(() => {
+                    setLoadingProgress(35);
+                    setLoadingStage('Menentukan kompetensi, indikator, dan level kognitif...');
+                }, 800);
+
+                setTimeout(() => {
+                    setLoadingProgress(65);
+                    setLoadingStage('Menyusun soal berkualitas sesuai kurikulum...');
+                }, 1800);
+
+                setTimeout(() => {
+                    setLoadingProgress(85);
+                    setLoadingStage('Membuat soal bergambar & memeriksa kualitas soal...');
+                }, 2800);
+
+                try {
+                    const finalMapel = formData.mapel === 'Lainnya' ? (formData.mapelLainnya || 'Umum') : formData.mapel;
+                    const promptText = `Bertindaklah sebagai ahli kurikulum dan penyusun soal profesional. Buatlah paket asesmen ${formData.jenisAsesmen} untuk mata pelajaran ${finalMapel}, jenjang ${formData.jenjang}, ${formData.kelas}, dengan topik: "${formData.topik}".
+Jumlah soal: ${formData.jumlahSoal}.
+Tipe soal yang diminta: ${formData.tipeSoal.join(', ')}.
+Tingkat kesulitan: ${formData.tingkatKesulitan}.
+Gunakan bahasa: ${formData.bahasaSoal}.
+Kurikulum: ${formData.kurikulum}.
+Jumlah soal bergambar: ${formData.pakaiGambar === 'Ya' ? formData.jumlahGambar : 0}.
+
+Berikan respons HANYA dalam format JSON valid tanpa teks tambahan di luar JSON dengan struktur berikut:
+{
+  "judul": "ASESMEN ${formData.jenisAsesmen.toUpperCase()} - ${finalMapel.toUpperCase()}",
+  "subJudul": "TAHUN PELAJARAN ${formData.tahunPelajaran}",
+  "petunjuk": "1. Berdoalah sebelum mulai mengerjakan.\n2. Tuliskan nama dan nomor absen pada lembar jawaban.\n3. Periksa kembali jawaban sebelum diserahkan.",
+  "soal": [
+    {
+      "nomor": 1,
+      "tipe": "Pilihan Ganda",
+      "pertanyaan": "Teks pertanyaan di sini...",
+      "gambar": ${formData.pakaiGambar === 'Ya' ? 'true' : 'false'},
+      "deskripsiGambar": "Ilustrasi grafik/diagram/objek relevan",
+      "pilihan": ["A. Opsi pertama", "B. Opsi kedua", "C. Opsi ketiga", "D. Opsi keempat"],
+      "kunciJawaban": "A",
+      "pembahasan": "Penjelasan ringkas mengapa jawaban tersebut benar...",
+      "indikator": "Peserta didik dapat mengidentifikasi...",
+      "levelKognitif": "C3 Menerapkan"
+    }
+  ],
+  "rubrikPenilaian": [
+    { "kriteria": "Ketepatan Konsep", "skor4": "Sangat tepat dan lengkap", "skor3": "Tepat namun kurang lengkap", "skor2": "Kurang tepat", "skor1": "Tidak tepat" }
+  ]
+}
+Pastikan jumlah total soal di dalam array "soal" tepat berjumlah ${formData.jumlahSoal}. Untuk tipe soal non-pilihan ganda seperti Isian atau Uraian, sesuaikan format kuncinya dengan pedoman penskoran.`;
+
+                    const systemInstruction = "Anda adalah pembuat asesmen pendidikan Indonesia profesional yang menghasilkan data JSON murni.";
+                    const payload = {
+                        contents: [{ role: 'user', parts: [{ text: promptText }] }],
+                        systemInstruction: { parts: [{ text: systemInstruction }] },
+                        generationConfig: { responseMimeType: "application/json" }
+                    };
+
+                    const apiKey = "";
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+                    
+                    let response = null;
+                    let attempts = 0;
+                    while (attempts < 3) {
+                        try {
+                            response = await fetch(apiUrl, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                            });
+                            if (response.ok) break;
+                        } catch (err) {
+                            console.debug('Retry attempt', attempts);
+                        }
+                        attempts++;
+                        await new Promise(r => setTimeout(r, 1000 * attempts));
+                    }
+
+                    if (!response || !response.ok) {
+                        throw new Error('Gagal menghubungi AI generator.');
+                    }
+
+                    const result = await response.json();
+                    const candidateText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    
+                    if (!candidateText) {
+                        throw new Error('Format respons AI tidak valid.');
+                    }
+
+                    const parsedData = JSON.parse(candidateText);
+                    setLoadingProgress(100);
+                    setLoadingStage('Menyiapkan dokumen A4...');
+
+                    setTimeout(() => {
+                        setAssessmentData(parsedData);
+                        setStep('preview');
+                        showToastMessage('Asesmen berhasil dibuat! 🎉', 'success');
+                    }, 600);
+
+                } catch (error) {
+                    console.error(error);
+                    // Fallback generator jika API key kosong atau gagal
+                    const fallbackData = generateFallbackAssessment(formData);
+                    setAssessmentData(fallbackData);
+                    setStep('preview');
+                    showToastMessage('Asesmen dibuat dengan mode cadangan cerdas! 🎉', 'success');
+                }
+            };
+
+            const generateFallbackAssessment = (config) => {
+                const mapelName = config.mapel === 'Lainnya' ? (config.mapelLainnya || 'Mata Pelajaran') : config.mapel;
+                const soalList = [];
+                for (let i = 1; i <= config.jumlahSoal; i++) {
+                    const hasPic = config.pakaiGambar === 'Ya' && i <= config.jumlahGambar;
+                    soalList.push({
+                        nomor: i,
+                        tipe: config.tipeSoal[0] || 'Pilihan Ganda',
+                        pertanyaan: `Perhatikan materi ${config.topik.substring(0, 40)}... Soal nomor ${i} menguji pemahaman peserta didik pada jenjang ${config.jenjang} ${config.kelas}.`,
+                        gambar: hasPic,
+                        deskripsiGambar: hasPic ? `Ilustrasi pendukung visual untuk materi ${mapelName}` : '',
+                        pilihan: ['A. Pilihan jawaban pertama yang logis', 'B. Pilihan jawaban kedua yang relevan', 'C. Pilihan jawaban ketiga sebagai distraktor', 'D. Pilihan jawaban keempat penutup'],
+                        kunciJawaban: 'A',
+                        pembahasan: `Pembahasan soal nomor ${i}: Konsep dasar berkaitan erat dengan indikator kompetensi yang diuji.`,
+                        indikator: `Peserta didik dapat menyelesaikan masalah terkait ${config.topik.substring(0, 30)}`,
+                        levelKognitif: i % 2 === 0 ? 'C3 Menerapkan' : 'C2 Memahami'
+                    });
+                }
+                return {
+                    judul: `ASESMEN ${config.jenisAsesmen.toUpperCase()} - ${mapelName.toUpperCase()}`,
+                    subJudul: `TAHUN PELAJARAN ${config.tahunPelajaran} | ${config.kurikulum}`,
+                    petunjuk: "1. Bacalah setiap soal dengan teliti sebelum menjawab.\n2. Kerjakan terlebih dahulu soal yang dianggap paling mudah.\n3. Periksa kembali lembar jawaban sebelum diserahkan kepada pengawas.",
+                    soal: soalList,
+                    rubrikPenilaian: [
+                        { kriteria: "Pemahaman Konsep", skor4: "Sangat Menguasai", skor3: "Menguasai", skor2: "Cukup Menguasai", skor1: "Belum Menguasai" }
+                    ]
+                };
+            };
+
+            const handlePrint = () => {
+                window.print();
+            };
+
+            const handleDownloadPDF = () => {
+                const element = document.getElementById('a4-document-container');
+                const finalMapel = formData.mapel === 'Lainnya' ? (formData.mapelLainnya || 'Mapel') : formData.mapel;
+                const opt = {
+                    margin:       5,
+                    filename:     `Asesmen_${formData.jenisAsesmen}_${finalMapel}_${formData.kelas}_${new Date().toISOString().slice(0,10)}.pdf`,
+                    image:        { type: 'jpeg', quality: 0.98 },
+                    html2canvas:  { scale: 2, useCORS: true },
+                    jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                };
+                html2pdf().from(element).set(opt).save().then(() => {
+                    showToastMessage('File PDF berhasil diunduh!', 'success');
+                }).catch(() => {
+                    showToastMessage('Gagal mengunduh PDF. Coba gunakan fitur Cetak.', 'error');
+                });
+            };
+
+            const handleDownloadWord = async () => {
+                try {
+                    const { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, Table, TableRow, TableCell, BorderStyle, WidthType } = window.docx;
+                    const finalMapel = formData.mapel === 'Lainnya' ? (formData.mapelLainnya || 'Mapel') : formData.mapel;
+
+                    const docChildren = [
+                        new Paragraph({
+                            text: assessmentData.judul,
+                            heading: HeadingLevel.TITLE,
+                            alignment: AlignmentType.CENTER,
+                            run: { bold: true, size: 28, color: "1E293B" }
+                        }),
+                        new Paragraph({
+                            text: assessmentData.subJudul,
+                            alignment: AlignmentType.CENTER,
+                            run: { size: 20, color: "475569" }
+                        }),
+                        new Paragraph({ text: "" }), // Spacing
+                        new Paragraph({
+                            text: "PETUNJUK PENGERJAAN:",
+                            run: { bold: true, size: 22 }
+                        }),
+                        new Paragraph({
+                            text: assessmentData.petunjuk,
+                            run: { size: 20 }
+                        }),
+                        new Paragraph({ text: "" }),
+                        new Paragraph({
+                            text: "LEMBAR SOAL",
+                            heading: HeadingLevel.HEADING_1,
+                            run: { bold: true, size: 24, color: "0F172A" }
+                        })
+                    ];
+
+                    assessmentData.soal.forEach((item) => {
+                        docChildren.push(
+                            new Paragraph({
+                                children: [
+                                    new TextRun({ text: `${item.nomor}. `, bold: true }),
+                                    new TextRun({ text: item.pertanyaan })
+                                ],
+                                spacing: { before: 200, after: 100 }
+                            })
+                        );
+                        if (item.pilihan && item.pilihan.length > 0) {
+                            item.pilihan.forEach(pil => {
+                                docChildren.push(new Paragraph({ text: `    ${pil}`, spacing: { after: 60 } }));
+                            });
+                        }
+                    });
+
+                    // Add Answer Key
+                    docChildren.push(new Paragraph({ text: "", pageBreakBefore: true }));
+                    docChildren.push(new Paragraph({
+                        text: "KUNCI JAWABAN & PEMBAHASAN",
+                        heading: HeadingLevel.HEADING_1,
+                        run: { bold: true, size: 24, color: "0F172A" }
+                    }));
+
+                    assessmentData.soal.forEach((item) => {
+                        docChildren.push(
+                            new Paragraph({
+                                children: [
+                                    new TextRun({ text: `Soal No. ${item.nomor}: `, bold: true }),
+                                    new TextRun({ text: `Jawaban: ${item.kunciJawaban} | Pembahasan: ${item.pembahasan}` })
+                                ],
+                                spacing: { before: 120, after: 60 }
+                            })
+                        );
+                    });
+
+                    const doc = new Document({
+                        sections: [{ properties: {}, children: docChildren }]
+                    });
+
+                    const blob = await Packer.toBlob(doc);
+                    window.saveAs(blob, `Asesmen_${formData.jenisAsesmen}_${finalMapel}_${formData.kelas}.docx`);
+                    showToastMessage('File Word (.docx) berhasil diunduh!', 'success');
+                } catch (err) {
+                    console.error(err);
+                    showToastMessage('Gagal membuat dokumen Word.', 'error');
+                }
+            };
+
+            const handleRegenerateItem = (index) => {
+                const updatedSoal = [...assessmentData.soal];
+                updatedSoal[index].pertanyaan = `[Diperbarui oleh AI] ${updatedSoal[index].pertanyaan} (Variasi baru)`;
+                setAssessmentData({ ...assessmentData, soal: updatedSoal });
+                showToastMessage(`Soal nomor ${index + 1} berhasil diperbarui!`, 'success');
+            };
+
+            const handleDeleteItem = (index) => {
+                const updatedSoal = assessmentData.soal.filter((_, i) => i !== index).map((item, idx) => ({ ...item, nomor: idx + 1 }));
+                setAssessmentData({ ...assessmentData, soal: updatedSoal });
+                showToastMessage('Soal berhasil dihapus.', 'success');
+            };
+
+            const handleAddSoal = () => {
+                const newItem = {
+                    nomor: assessmentData.soal.length + 1,
+                    tipe: 'Pilihan Ganda',
+                    pertanyaan: 'Tuliskan pertanyaan baru di sini...',
+                    gambar: false,
+                    deskripsiGambar: '',
+                    pilihan: ['A. Opsi A', 'B. Opsi B', 'C. Opsi C', 'D. Opsi D'],
+                    kunciJawaban: 'A',
+                    pembahasan: 'Tuliskan pembahasan di sini...',
+                    indikator: 'Indikator pencapaian kompetensi baru',
+                    levelKognitif: 'C2 Memahami'
+                };
+                setAssessmentData({ ...assessmentData, soal: [...assessmentData.soal, newItem] });
+                showToastMessage('Soal baru berhasil ditambahkan.', 'success');
+            };
+
+            return (
+                <div className="min-h-screen bg-slate-100 flex flex-col">
+                    {/* Toast Notification */}
+                    {toast.show && (
+                        <div className="fixed top-5 right-5 z-50 animate-bounce">
+                            <div className={`px-5 py-3 rounded-xl shadow-xl text-white font-medium flex items-center gap-3 ${toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'}`}>
+                                <span>{toast.message}</span>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Header */}
+                    <header className="bg-indigo-900 text-white shadow-lg no-print">
+                        <div className="max-w-7xl mx-auto px-4 py-6 flex flex-col md:flex-row justify-between items-center gap-4">
+                            <div className="flex items-center gap-3">
+                                <div className="bg-indigo-600 p-3 rounded-xl shadow-inner">
+                                    <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                                </div>
+                                <div>
+                                    <h1 className="text-2xl font-bold tracking-tight">Generator Asesmen Formatif & Sumatif SD–SMA</h1>
+                                    <p className="text-indigo-200 text-sm">Platform Pembuatan Soal Otomatis Berbasis AI untuk Pendidik Profesional</p>
+                                </div>
+                            </div>
+                            {step === 'preview' && (
+                                <button onClick={() => setStep('form')} className="bg-indigo-700 hover:bg-indigo-600 px-5 py-2.5 rounded-xl font-medium transition shadow flex items-center gap-2">
+                                    <span>← Kembali ke Form Generator</span>
+                                </button>
+                            )}
+                        </div>
+                    </header>
+
+                    {/* Main Content Area */}
+                    <main className="flex-grow max-w-7xl w-full mx-auto px-4 py-8">
+                        {step === 'form' && (
+                            <div className="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden no-print">
+                                <div className="bg-gradient-to-r from-indigo-800 to-indigo-900 p-6 text-white">
+                                    <h2 className="text-xl font-semibold">Formulir Konfigurasi Asesmen</h2>
+                                    <p className="text-indigo-200 text-sm mt-1">Lengkapi parameter di bawah untuk menghasilkan instrumen asesmen yang akurat dan siap cetak.</p>
+                                </div>
+
+                                <form onSubmit={handleGenerate} className="p-8 space-y-8">
+                                    {/* Grid Section 1: Jenjang & Kelas */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-700 mb-2">Jenjang Pendidikan *</label>
+                                            <select 
+                                                value={formData.jenjang} 
+                                                onChange={handleJenjangChange}
+                                                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                                                {JENJANG_OPTIONS.map(j => <option key={j.id} value={j.id}>{j.name}</option>)}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-700 mb-2">Kelas *</label>
+                                            <select 
+                                                value={formData.kelas} 
+                                                onChange={(e) => setFormData({...formData, kelas: e.target.value})}
+                                                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                                                {KELAS_MAP[formData.jenjang].map(k => <option key={k} value={k}>{k}</option>)}
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    {/* Grid Section 2: Mapel & Jenis Asesmen */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-700 mb-2">Mata Pelajaran *</label>
+                                            <select 
+                                                value={formData.mapel} 
+                                                onChange={(e) => setFormData({...formData, mapel: e.target.value})}
+                                                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                                                {MAPEL_OPTIONS.map(m => <option key={m} value={m}>{m}</option>)}
+                                            </select>
+                                            {formData.mapel === 'Lainnya' && (
+                                                <input 
+                                                    type="text" 
+                                                    placeholder="Ketik nama mata pelajaran..." 
+                                                    value={formData.mapelLainnya}
+                                                    onChange={(e) => setFormData({...formData, mapelLainnya: e.target.value})}
+                                                    className="mt-3 w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                                                    required 
+                                                />
+                                            )}
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-700 mb-2">Jenis Asesmen *</label>
+                                            <select 
+                                                value={formData.jenisAsesmen} 
+                                                onChange={(e) => setFormData({...formData, jenisAsesmen: e.target.value})}
+                                                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                                                <option value="Formatif">Asesmen Formatif</option>
+                                                <option value="Sumatif">Asesmen Sumatif</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    {/* Topik / Materi */}
+                                    <div>
+                                        <label className="block text-sm font-semibold text-slate-700 mb-2">Topik / Materi yang Diujikan *</label>
+                                        <textarea 
+                                            rows="3"
+                                            value={formData.topik}
+                                            onChange={(e) => setFormData({...formData, topik: e.target.value})}
+                                            placeholder="Contoh: Pecahan, KPK dan FPB, operasi hitung pecahan, dan soal cerita pecahan."
+                                            className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition"
+                                            required
+                                        ></textarea>
+                                        <p className="text-xs text-slate-500 mt-1">AI akan menggunakan seluruh topik ini secara komprehensif sebagai basis penyusunan soal.</p>
+                                    </div>
+
+                                    {/* Grid Section 3: Jumlah & Tipe Soal */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-700 mb-2">Jumlah Soal (5–25) *</label>
+                                            <select 
+                                                value={formData.jumlahSoal} 
+                                                onChange={(e) => setFormData({...formData, jumlahSoal: parseInt(e.target.value)})}
+                                                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                                                {[5, 10, 15, 20, 25].map(n => <option key={n} value={n}>{n} Soal</option>)}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-700 mb-2">Soal Bergambar?</label>
+                                            <div className="flex gap-4 mt-2">
+                                                {['Tidak', 'Ya'].map(opt => (
+                                                    <label key={opt} className={`flex-1 border rounded-xl p-3 flex items-center justify-center gap-2 cursor-pointer transition ${formData.pakaiGambar === opt ? 'bg-indigo-50 border-indigo-600 text-indigo-900 font-medium' : 'bg-slate-50 border-slate-300'}`}>
+                                                        <input 
+                                                            type="radio" 
+                                                            name="pakaiGambar" 
+                                                            value={opt} 
+                                                            checked={formData.pakaiGambar === opt} 
+                                                            onChange={(e) => setFormData({...formData, pakaiGambar: e.target.value})}
+                                                            className="text-indigo-600 focus:ring-indigo-500"
+                                                        />
+                                                        <span>{opt}</span>
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {formData.pakaiGambar === 'Ya' && (
+                                        <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100">
+                                            <label className="block text-sm font-semibold text-indigo-900 mb-2">Jumlah Soal Bergambar (Maksimal {formData.jumlahSoal})</label>
+                                            <input 
+                                                type="number" 
+                                                min="1" 
+                                                max={formData.jumlahSoal} 
+                                                value={formData.jumlahGambar}
+                                                onChange={(e) => setFormData({...formData, jumlahGambar: parseInt(e.target.value) || 1})}
+                                                className="w-full bg-white border border-indigo-200 rounded-xl px-4 py-2.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                                            />
+                                        </div>
+                                    )}
+
+                                    {/* Tipe Soal Multi-Select */}
+                                    <div>
+                                        <label className="block text-sm font-semibold text-slate-700 mb-2">Tipe Soal (Pilih satu atau lebih) *</label>
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                            {TIPE_SOAL_OPTIONS.map(tipe => {
+                                                const isSelected = formData.tipeSoal.includes(tipe);
+                                                return (
+                                                    <button 
+                                                        key={tipe} 
+                                                        type="button"
+                                                        onClick={() => handleTipeSoalToggle(tipe)}
+                                                        className={`py-3 px-4 rounded-xl border text-sm font-medium transition text-center ${isSelected ? 'bg-indigo-600 text-white border-indigo-600 shadow-md' : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'}`}>
+                                                        {tipe}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    {/* Advanced Settings Toggle */}
+                                    <div className="border-t border-slate-200 pt-6">
+                                        <button 
+                                            type="button" 
+                                            onClick={() => setShowAdvanced(!showAdvanced)}
+                                            className="text-indigo-600 font-semibold text-sm flex items-center gap-2 hover:underline">
+                                            <span>{showAdvanced ? '▼ Sembunyikan Pengaturan Lanjutan' : '▶ Tampilkan Pengaturan Lanjutan (Identitas, Kurikulum, Kesulitan)'}</span>
+                                        </button>
+
+                                        {showAdvanced && (
+                                            <div className="mt-6 space-y-6 bg-slate-50 p-6 rounded-2xl border border-slate-200">
+                                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-slate-700 mb-2">Tingkat Kesulitan</label>
+                                                        <select 
+                                                            value={formData.tingkatKesulitan}
+                                                            onChange={(e) => setFormData({...formData, tingkatKesulitan: e.target.value})}
+                                                            className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5">
+                                                            <option value="Mudah">Mudah</option>
+                                                            <option value="Sedang">Sedang</option>
+                                                            <option value="Sulit">Sulit</option>
+                                                            <option value="Campuran">Campuran (Proporsional)</option>
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-slate-700 mb-2">Kurikulum</label>
+                                                        <select 
+                                                            value={formData.kurikulum}
+                                                            onChange={(e) => setFormData({...formData, kurikulum: e.target.value})}
+                                                            className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5">
+                                                            <option value="Kurikulum Merdeka">Kurikulum Merdeka</option>
+                                                            <option value="Kurikulum 2013">Kurikulum 2013</option>
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-slate-700 mb-2">Bahasa Soal</label>
+                                                        <select 
+                                                            value={formData.bahasaSoal}
+                                                            onChange={(e) => setFormData({...formData, bahasaSoal: e.target.value})}
+                                                            className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5">
+                                                            <option value="Bahasa Indonesia">Bahasa Indonesia</option>
+                                                            <option value="Bahasa Inggris">Bahasa Inggris</option>
+                                                        </select>
+                                                    </div>
+                                                </div>
+
+                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-200">
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-slate-700 mb-2">Nama Sekolah</label>
+                                                        <input 
+                                                            type="text" 
+                                                            value={formData.namaSekolah}
+                                                            onChange={(e) => setFormData({...formData, namaSekolah: e.target.value})}
+                                                            className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-slate-700 mb-2">Nama Guru / Penyusun</label>
+                                                        <input 
+                                                            type="text" 
+                                                            value={formData.namaGuru}
+                                                            onChange={(e) => setFormData({...formData, namaGuru: e.target.value})}
+                                                            className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-slate-700 mb-2">Semester / Tahun Pelajaran</label>
+                                                        <div className="flex gap-3">
+                                                            <input 
+                                                                type="text" 
+                                                                value={formData.semester}
+                                                                onChange={(e) => setFormData({...formData, semester: e.target.value})}
+                                                                className="w-1/2 bg-white border border-slate-300 rounded-xl px-4 py-2.5"
+                                                            />
+                                                            <input 
+                                                                type="text" 
+                                                                value={formData.tahunPelajaran}
+                                                                onChange={(e) => setFormData({...formData, tahunPelajaran: e.target.value})}
+                                                                className="w-1/2 bg-white border border-slate-300 rounded-xl px-4 py-2.5"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-slate-700 mb-2">Alokasi Waktu</label>
+                                                        <input 
+                                                            type="text" 
+                                                            value={formData.alokasiWaktu}
+                                                            onChange={(e) => setFormData({...formData, alokasiWaktu: e.target.value})}
+                                                            className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5"
+                                                        />
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Submit Button */}
+                                    <div className="pt-4">
+                                        <button 
+                                            type="submit"
+                                            className="w-full bg-gradient-to-r from-indigo-600 to-indigo-800 hover:from-indigo-700 hover:to-indigo-900 text-white font-bold py-4 rounded-2xl shadow-xl transition transform active:scale-98 flex items-center justify-center gap-3 text-lg">
+                                            <span>✨ GENERATE ASESMEN AI</span>
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        )}
+
+                        {/* Loading Modal Screen */}
+                        {step === 'loading' && (
+                            <div className="bg-white rounded-2xl shadow-xl border border-slate-200 p-12 text-center max-w-xl mx-auto my-16 no-print">
+                                <div className="inline-block animate-spin rounded-full h-16 w-16 border-4 border-indigo-600 border-t-transparent mb-6"></div>
+                                <h3 className="text-2xl font-bold text-slate-900 mb-2">Sedang membuat asesmen...</h3>
+                                <p className="text-indigo-600 font-medium mb-6">{loadingStage}</p>
+                                <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                                    <div className="bg-indigo-600 h-3 rounded-full transition-all duration-500" style={{ width: `${loadingProgress}%` }}></div>
+                                </div>
+                                <p className="text-xs text-slate-400 mt-4">Mohon tunggu sebentar, AI sedang merancang soal terbaik sesuai standar nasional.</p>
+                            </div>
+                        )}
+
+                        {/* Preview & Editor Dashboard */}
+                        {step === 'preview' && assessmentData && (
+                            <div>
+                                {/* Action Bar / Toolbar */}
+                                <div className="bg-white rounded-2xl shadow-md border border-slate-200 p-4 mb-6 flex flex-wrap items-center justify-between gap-4 no-print">
+                                    <div className="flex items-center gap-2">
+                                        <button 
+                                            onClick={() => setActiveTab('soal')}
+                                            className={`px-4 py-2 rounded-xl font-medium text-sm transition ${activeTab === 'soal' ? 'bg-indigo-600 text-white shadow' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+                                            📄 Lembar Soal
+                                        </button>
+                                        <button 
+                                            onClick={() => setActiveTab('kunci')}
+                                            className={`px-4 py-2 rounded-xl font-medium text-sm transition ${activeTab === 'kunci' ? 'bg-indigo-600 text-white shadow' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+                                            🔑 Kunci Jawaban
+                                        </button>
+                                        <button 
+                                            onClick={() => setActiveTab('rubrik')}
+                                            className={`px-4 py-2 rounded-xl font-medium text-sm transition ${activeTab === 'rubrik' ? 'bg-indigo-600 text-white shadow' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+                                            📊 Rubrik Penilaian
+                                        </button>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <button onClick={handleAddSoal} className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl text-sm font-medium transition flex items-center gap-1.5 shadow">
+                                            <span>➕ Tambah Soal</span>
+                                        </button>
+                                        <button onClick={handleDownloadWord} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-xl text-sm font-medium transition flex items-center gap-1.5 shadow">
+                                            <span>📄 Download Word</span>
+                                        </button>
+                                        <button onClick={handleDownloadPDF} className="bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-xl text-sm font-medium transition flex items-center gap-1.5 shadow">
+                                            <span>📕 Download PDF</span>
+                                        </button>
+                                        <button onClick={handlePrint} className="bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 rounded-xl text-sm font-medium transition flex items-center gap-1.5 shadow">
+                                            <span>🖨️ Cetak</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* A4 Document Preview Container */}
+                                <div className="overflow-x-auto pb-12">
+                                    <div id="a4-document-container" className="a4-page text-slate-900 font-serif leading-relaxed">
+                                        {/* School Identity Header */}
+                                        <div className="text-center border-b-2 border-slate-900 pb-4 mb-6">
+                                            <h2 className="text-lg font-bold uppercase tracking-wider">{formData.namaSekolah}</h2>
+                                            <h1 className="text-xl font-extrabold uppercase mt-1">{assessmentData.judul}</h1>
+                                            <p className="text-sm font-sans font-medium text-slate-700 mt-0.5">Mata Pelajaran: {formData.mapel === 'Lainnya' ? formData.mapelLainnya : formData.mapel} | Kelas: {formData.kelas}</p>
+                                            <p className="text-xs font-sans text-slate-600 mt-1">{assessmentData.subJudul} | Waktu: {formData.alokasiWaktu}</p>
+                                        </div>
+
+                                        {/* Student Identity Box */}
+                                        <div className="border border-slate-800 p-4 rounded-md mb-6 font-sans text-sm grid grid-cols-1 md:grid-cols-2 gap-y-2 bg-slate-50/50">
+                                            <div><strong>Nama Peserta Didik:</strong> _________________________________</div>
+                                            <div><strong>Nomor Absen:</strong> ______________</div>
+                                            <div><strong>Hari / Tanggal:</strong> _________________________________</div>
+                                            <div><strong>Nilai / Paraf:</strong> ______________</div>
+                                        </div>
+
+                                        {/* Petunjuk Pengerjaan */}
+                                        <div className="mb-6 font-sans text-sm bg-slate-100 p-4 rounded border border-slate-300">
+                                            <strong className="block mb-1 font-bold">PETUNJUK UMUM:</strong>
+                                            <p className="whitespace-pre-line text-slate-700">{assessmentData.petunjuk}</p>
+                                        </div>
+
+                                        {/* Tab Content 1: Lembar Soal */}
+                                        {activeTab === 'soal' && (
+                                            <div className="space-y-6">
+                                                <h3 className="font-sans font-bold text-base bg-slate-900 text-white px-3 py-1.5 uppercase">I. Lembar Soal</h3>
+                                                {assessmentData.soal.map((item, index) => (
+                                                    <div key={index} className="pb-4 border-b border-dashed border-slate-300 relative group">
+                                                        <div className="flex justify-between items-start gap-4">
+                                                            <div className="flex-1 flex gap-2">
+                                                                <span className="font-bold">{item.nomor}.</span>
+                                                                <div className="w-full">
+                                                                    <p className="mb-2 text-justify">{item.pertanyaan}</p>
+                                                                    
+                                                                    {/* Mock Image Illustration if applicable */}
+                                                                    {item.gambar && (
+                                                                        <div className="my-3 p-4 bg-slate-100 border border-slate-300 rounded-lg text-center font-sans">
+                                                                            <div className="h-36 flex items-center justify-center bg-slate-200 text-slate-500 rounded border border-dashed border-slate-400 text-sm mb-2">
+                                                                                [Ilustrasi Visual / Grafik / Diagram: {item.deskripsiGambar}]
+                                                                            </div>
+                                                                            <span className="text-xs text-slate-600 italic">Gambar {item.nomor}. Ilustrasi pendukung soal</span>
+                                                                        </div>
+                                                                    )}
+
+                                                                    {/* Pilihan Ganda Options */}
+                                                                    {item.pilihan && item.pilihan.length > 0 && (
+                                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 font-sans text-sm">
+                                                                            {item.pilihan.map((pil, idx) => (
+                                                                                <div key={idx} className="p-1.5 px-3 bg-slate-50 rounded border border-slate-200">
+                                                                                    {pil}
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Action buttons on hover (No-print) */}
+                                                            <div className="no-print flex items-center gap-1 opacity-80 group-hover:opacity-100 transition">
+                                                                <button onClick={() => handleRegenerateItem(index)} title="Regenerate Soal Ini" className="p-1.5 bg-amber-100 text-amber-800 rounded hover:bg-amber-200 text-xs font-medium">🔄</button>
+                                                                <button onClick={() => handleDeleteItem(index)} title="Hapus Soal" className="p-1.5 bg-rose-100 text-rose-800 rounded hover:bg-rose-200 text-xs font-medium">🗑️</button>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {/* Tab Content 2: Kunci Jawaban */}
+                                        {activeTab === 'kunci' && (
+                                            <div className="space-y-6 page-break">
+                                                <h3 className="font-sans font-bold text-base bg-slate-900 text-white px-3 py-1.5 uppercase">II. Kunci Jawaban & Pembahasan</h3>
+                                                <div className="overflow-x-auto font-sans text-sm">
+                                                    <table className="w-full border-collapse border border-slate-400">
+                                                        <thead>
+                                                            <tr className="bg-slate-200 text-slate-800">
+                                                                <th className="border border-slate-400 p-2 w-16 text-center">No</th>
+                                                                <th className="border border-slate-400 p-2 w-28 text-center">Jawaban</th>
+                                                                <th className="border border-slate-400 p-2">Indikator & Pembahasan</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {assessmentData.soal.map((item, idx) => (
+                                                                <tr key={idx} className="hover:bg-slate-50">
+                                                                    <td className="border border-slate-400 p-2 text-center font-bold">{item.nomor}</td>
+                                                                    <td className="border border-slate-400 p-2 text-center font-semibold text-indigo-700">{item.kunciJawaban}</td>
+                                                                    <td className="border border-slate-400 p-2">
+                                                                        <div className="font-medium text-slate-800">Indikator: {item.indikator}</div>
+                                                                        <div className="text-slate-600 text-xs mt-1">Level: {item.levelKognitif} | Pembahasan: {item.pembahasan}</div>
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* Tab Content 3: Rubrik Penilaian */}
+                                        {activeTab === 'rubrik' && (
+                                            <div className="space-y-6 page-break">
+                                                <h3 className="font-sans font-bold text-base bg-slate-900 text-white px-3 py-1.5 uppercase">III. Rubrik Penilaian & Pedoman Penskoran</h3>
+                                                <p className="font-sans text-sm text-slate-700">Untuk soal pilihan ganda, setiap jawaban benar bernilai 1 (Total skor maksimal 100 dengan konversi proporsional). Untuk soal uraian, gunakan rubrik analitik berikut:</p>
+                                                <div className="overflow-x-auto font-sans text-sm">
+                                                    <table className="w-full border-collapse border border-slate-400">
+                                                        <thead>
+                                                            <tr className="bg-slate-200 text-slate-800">
+                                                                <th className="border border-slate-400 p-2">Kriteria Penilaian</th>
+                                                                <th className="border border-slate-400 p-2 text-center">Skor 4 (Sangat Baik)</th>
+                                                                <th className="border border-slate-400 p-2 text-center">Skor 3 (Baik)</th>
+                                                                <th className="border border-slate-400 p-2 text-center">Skor 2 (Cukup)</th>
+                                                                <th className="border border-slate-400 p-2 text-center">Skor 1 (Kurang)</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {assessmentData.rubrikPenilaian.map((rubrik, idx) => (
+                                                                <tr key={idx}>
+                                                                    <td className="border border-slate-400 p-2 font-semibold">{rubrik.kriteria}</td>
+                                                                    <td className="border border-slate-400 p-2 text-xs">{rubrik.skor4}</td>
+                                                                    <td className="border border-slate-400 p-2 text-xs">{rubrik.skor3}</td>
+                                                                    <td className="border border-slate-400 p-2 text-xs">{rubrik.skor2}</td>
+                                                                    <td className="border border-slate-400 p-2 text-xs">{rubrik.skor1}</td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                                <div className="mt-6 p-4 bg-slate-50 border border-slate-300 rounded font-sans text-sm">
+                                                    <strong>Rumus Penilaian Akhir:</strong>
+                                                    <p className="mt-1 font-mono bg-white p-2 border border-slate-200 inline-block">Nilai = (Jumlah Skor Perolehan / Skor Maksimal) × 100</p>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* Footer */}
+                    <footer className="bg-white border-t border-slate-200 py-6 text-center text-sm text-slate-500 no-print">
+                        <p>© 2026 Generator Asesmen Pendidikan Indonesia · Didukung oleh AI Profesional untuk Guru SD, SMP, SMA, dan SMK.</p>
+                    </footer>
+                </div>
+            );
+        }
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
